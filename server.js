@@ -110,7 +110,33 @@ function startTimer(room) {
     }
   }, 1000);
 }
+function runBotActions(room) {
+  const g = room.game;
+  if (!g) return;
 
+  if (g.phase === "DRAFT") {
+    for (const p of g.players) {
+      if (p.isBot && !p.draftSubmitted) {
+        finalizeDraftForPlayer(g, p.id, p.draftPool.slice(0, p.draftKeepCount));
+      }
+    }
+    if (g.players.every((p) => p.draftSubmitted)) {
+      g.phase = "TRADE";
+      g.timer = g.timers.trade;
+      g.logs.push(`Tất cả đã chọn đất. Bắt đầu pha Giao dịch Năm ${g.year}.`);
+    }
+  } else if (g.phase === "BUILD") {
+    for (const p of g.players) {
+      if (!p.isBot) continue;
+      const emptyPlots = g.plots.filter((pl) => pl.ownerId === p.id && !pl.shopTypeId);
+      while (emptyPlots.length > 0 && p.handShops.length > 0) {
+        const plot = emptyPlots.shift();
+        const card = p.handShops.shift();
+        plot.shopTypeId = card.typeId;
+      }
+    }
+  }
+}
 io.on("connection", (socket) => {
   socket.on("create_room", ({ name, timers }) => {
     const cleanName = String(name || "Player").trim().slice(0, 20) || "Player";
@@ -137,11 +163,27 @@ io.on("connection", (socket) => {
     if (!room) return socket.emit("error_msg", "Không tìm thấy mã phòng.");
     if (room.status !== "LOBBY") return socket.emit("error_msg", "Trận đấu đã bắt đầu.");
     if (room.lobbyPlayers.length >= 10) return socket.emit("error_msg", "Phòng đã đủ 10 người.");
-
+socket.on("add_bot", () => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room || room.hostId !== socket.id || room.status !== "LOBBY") return;
+    if (room.lobbyPlayers.length >= 10) {
+      return socket.emit("error_msg", "Phòng đã đủ 10 người.");
+    }
+    const botNum = room.lobbyPlayers.filter((p) => p.isBot).length + 1;
+    room.lobbyPlayers.push({
+      id: `bot_${Date.now()}_${botNum}`,
+      name: `Bot ${botNum}`,
+      isBot: true,
+      connected: true
+    });
+  runBotActions(room)  
+  emitRoom(room);
+  });
     const cleanName = String(name || "Player").trim().slice(0, 20) || "Player";
     room.lobbyPlayers.push({ id: socket.id, name: cleanName, connected: true });
     socket.join(roomCode);
     socket.data.roomCode = roomCode;
+    runBotActions(room)
     emitRoom(room);
   });
 
