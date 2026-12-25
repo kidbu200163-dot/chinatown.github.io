@@ -61,6 +61,34 @@ function clearTimer(room) {
   }
 }
 
+function runBotActions(room) {
+  const g = room.game;
+  if (!g) return;
+
+  if (g.phase === "DRAFT") {
+    for (const p of g.players) {
+      if (p.isBot && !p.draftSubmitted) {
+        finalizeDraftForPlayer(g, p.id, p.draftPool.slice(0, p.draftKeepCount));
+      }
+    }
+    if (g.players.every((p) => p.draftSubmitted)) {
+      g.phase = "TRADE";
+      g.timer = g.timers.trade;
+      g.logs.push(`Tất cả đã chọn đất. Bắt đầu pha Giao dịch Năm ${g.year}.`);
+    }
+  } else if (g.phase === "BUILD") {
+    for (const p of g.players) {
+      if (!p.isBot) continue;
+      const emptyPlots = g.plots.filter((pl) => pl.ownerId === p.id && !pl.shopTypeId);
+      while (emptyPlots.length > 0 && p.handShops.length > 0) {
+        const plot = emptyPlots.shift();
+        const card = p.handShops.shift();
+        plot.shopTypeId = card.typeId;
+      }
+    }
+  }
+}
+
 function advancePhase(room) {
   const g = room.game;
   if (!g) return;
@@ -92,6 +120,8 @@ function advancePhase(room) {
       g.logs.push(`Bắt đầu Năm ${g.year}: Pha Chọn đất.`);
     }
   }
+
+  runBotActions(room);
   emitRoom(room);
 }
 
@@ -110,33 +140,7 @@ function startTimer(room) {
     }
   }, 1000);
 }
-function runBotActions(room) {
-  const g = room.game;
-  if (!g) return;
 
-  if (g.phase === "DRAFT") {
-    for (const p of g.players) {
-      if (p.isBot && !p.draftSubmitted) {
-        finalizeDraftForPlayer(g, p.id, p.draftPool.slice(0, p.draftKeepCount));
-      }
-    }
-    if (g.players.every((p) => p.draftSubmitted)) {
-      g.phase = "TRADE";
-      g.timer = g.timers.trade;
-      g.logs.push(`Tất cả đã chọn đất. Bắt đầu pha Giao dịch Năm ${g.year}.`);
-    }
-  } else if (g.phase === "BUILD") {
-    for (const p of g.players) {
-      if (!p.isBot) continue;
-      const emptyPlots = g.plots.filter((pl) => pl.ownerId === p.id && !pl.shopTypeId);
-      while (emptyPlots.length > 0 && p.handShops.length > 0) {
-        const plot = emptyPlots.shift();
-        const card = p.handShops.shift();
-        plot.shopTypeId = card.typeId;
-      }
-    }
-  }
-}
 io.on("connection", (socket) => {
   socket.on("create_room", ({ name, timers }) => {
     const cleanName = String(name || "Player").trim().slice(0, 20) || "Player";
@@ -146,7 +150,7 @@ io.on("connection", (socket) => {
       hostId: socket.id,
       status: "LOBBY",
       timers: sanitizeTimers(timers),
-      lobbyPlayers: [{ id: socket.id, name: cleanName, connected: true }],
+      lobbyPlayers: [{ id: socket.id, name: cleanName, isBot: false, connected: true }],
       game: null,
       chat: [],
       interval: null
@@ -163,7 +167,15 @@ io.on("connection", (socket) => {
     if (!room) return socket.emit("error_msg", "Không tìm thấy mã phòng.");
     if (room.status !== "LOBBY") return socket.emit("error_msg", "Trận đấu đã bắt đầu.");
     if (room.lobbyPlayers.length >= 10) return socket.emit("error_msg", "Phòng đã đủ 10 người.");
-socket.on("add_bot", () => {
+
+    const cleanName = String(name || "Player").trim().slice(0, 20) || "Player";
+    room.lobbyPlayers.push({ id: socket.id, name: cleanName, isBot: false, connected: true });
+    socket.join(roomCode);
+    socket.data.roomCode = roomCode;
+    emitRoom(room);
+  });
+
+  socket.on("add_bot", () => {
     const room = rooms.get(socket.data.roomCode);
     if (!room || room.hostId !== socket.id || room.status !== "LOBBY") return;
     if (room.lobbyPlayers.length >= 10) {
@@ -176,14 +188,6 @@ socket.on("add_bot", () => {
       isBot: true,
       connected: true
     });
-  runBotActions(room)  
-  emitRoom(room);
-  });
-    const cleanName = String(name || "Player").trim().slice(0, 20) || "Player";
-    room.lobbyPlayers.push({ id: socket.id, name: cleanName, connected: true });
-    socket.join(roomCode);
-    socket.data.roomCode = roomCode;
-    runBotActions(room)
     emitRoom(room);
   });
 
@@ -198,10 +202,11 @@ socket.on("add_bot", () => {
     const room = rooms.get(socket.data.roomCode);
     if (!room || room.hostId !== socket.id) return;
     if (room.lobbyPlayers.length < 3) {
-      return socket.emit("error_msg", "Cần tối thiểu 3 người chơi để bắt đầu.");
+      return socket.emit("error_msg", "Cần tối thiểu 3 người chơi (hoặc thêm Bot) để bắt đầu.");
     }
     room.status = "PLAYING";
     room.game = createGameState(room.lobbyPlayers, room.timers);
+    runBotActions(room);
     emitRoom(room);
     startTimer(room);
   });
@@ -209,7 +214,11 @@ socket.on("add_bot", () => {
   socket.on("submit_draft", ({ keptPlotIds }) => {
     const room = rooms.get(socket.data.roomCode);
     if (!room || !room.game || room.game.phase !== "DRAFT") return;
-    const res = finalizeDraftForPlayer(room.game, socket.id, Array.isArray(keptPlotIds) ? keptPlotIds : []);
+    const res = finalizeDraftForPlayer(
+      room.game,
+      socket.id,
+      Array.isArray(keptPlotIds) ? keptPlotIds : []
+    );
     if (!res.ok) return socket.emit("error_msg", res.error);
 
     if (room.game.players.every((p) => p.draftSubmitted)) {
@@ -237,26 +246,29 @@ socket.on("add_bot", () => {
     emitRoom(room);
   });
 
-  socket.on("create_trade", ({ toPlayerId, offerPlotIds, offerShopUids, offerMoney, wantPlotIds, wantMoney }) => {
-    const room = rooms.get(socket.data.roomCode);
-    if (!room || !room.game || room.game.phase !== "TRADE") return;
-    const g = room.game;
-    const fromPlayer = g.players.find((p) => p.id === socket.id);
-    if (!fromPlayer) return;
+  socket.on(
+    "create_trade",
+    ({ toPlayerId, offerPlotIds, offerShopUids, offerMoney, wantPlotIds, wantMoney }) => {
+      const room = rooms.get(socket.data.roomCode);
+      if (!room || !room.game || room.game.phase !== "TRADE") return;
+      const g = room.game;
+      const fromPlayer = g.players.find((p) => p.id === socket.id);
+      if (!fromPlayer) return;
 
-    const trade = {
-      id: `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      fromId: socket.id,
-      toId: toPlayerId || null, // null = Chợ chung
-      offerPlotIds: Array.isArray(offerPlotIds) ? offerPlotIds : [],
-      offerShopUids: Array.isArray(offerShopUids) ? offerShopUids : [],
-      offerMoney: Math.max(0, Math.floor(Number(offerMoney) || 0)),
-      wantPlotIds: Array.isArray(wantPlotIds) ? wantPlotIds : [],
-      wantMoney: Math.max(0, Math.floor(Number(wantMoney) || 0))
-    };
-    g.trades.push(trade);
-    emitRoom(room);
-  });
+      const trade = {
+        id: `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        fromId: socket.id,
+        toId: toPlayerId || null,
+        offerPlotIds: Array.isArray(offerPlotIds) ? offerPlotIds : [],
+        offerShopUids: Array.isArray(offerShopUids) ? offerShopUids : [],
+        offerMoney: Math.max(0, Math.floor(Number(offerMoney) || 0)),
+        wantPlotIds: Array.isArray(wantPlotIds) ? wantPlotIds : [],
+        wantMoney: Math.max(0, Math.floor(Number(wantMoney) || 0))
+      };
+      g.trades.push(trade);
+      emitRoom(room);
+    }
+  );
 
   socket.on("accept_trade", ({ tradeId }) => {
     const room = rooms.get(socket.data.roomCode);
@@ -271,11 +283,11 @@ socket.on("add_bot", () => {
     if (!fromP || !toP || fromP.id === toP.id) return;
     if (trade.toId && trade.toId !== toP.id) return;
 
-    // Kiểm tra quyền sở hữu & tiền trước khi chốt
     if (fromP.money < trade.offerMoney || toP.money < trade.wantMoney) {
       return socket.emit("error_msg", "Không đủ tiền để chốt giao dịch.");
     }
-    const ownsAll = (player, ids) => ids.every((id) => g.plots.find((pl) => pl.id === id)?.ownerId === player.id);
+    const ownsAll = (player, ids) =>
+      ids.every((id) => g.plots.find((pl) => pl.id === id)?.ownerId === player.id);
     if (!ownsAll(fromP, trade.offerPlotIds) || !ownsAll(toP, trade.wantPlotIds)) {
       return socket.emit("error_msg", "Một bên không còn sở hữu lô đất trong đề nghị.");
     }
@@ -352,13 +364,14 @@ socket.on("add_bot", () => {
 
     if (room.status === "LOBBY") {
       room.lobbyPlayers = room.lobbyPlayers.filter((p) => p.id !== socket.id);
-      if (room.lobbyPlayers.length === 0) {
+      const remainingHumans = room.lobbyPlayers.filter((p) => !p.isBot);
+      if (remainingHumans.length === 0) {
         clearTimer(room);
         rooms.delete(code);
         return;
       }
       if (room.hostId === socket.id) {
-        room.hostId = room.lobbyPlayers[0].id;
+        room.hostId = remainingHumans[0].id;
       }
       emitRoom(room);
     } else if (room.game) {
