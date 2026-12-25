@@ -27,6 +27,7 @@
     }
     button { cursor: pointer; font-weight: 600; }
     button:hover { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.primary { background: #0284c7; border-color: #38bdf8; }
 
     /* Lobby */
@@ -114,7 +115,10 @@
           <span id="lobbyCount" style="color:var(--muted)">0/10</span>
         </div>
         <div id="lobbyPlayers" style="margin:8px 0; font-size:13px;"></div>
-        <button id="btnStart" class="primary" style="width:100%">Bắt đầu trận (tối thiểu 3 người)</button>
+        <div class="row">
+          <button id="btnAddBot" style="flex:1">+ Thêm Bot</button>
+          <button id="btnStart" class="primary" style="flex:2">Bắt đầu trận (≥3)</button>
+        </div>
       </div>
     </div>
   </div>
@@ -255,6 +259,7 @@
         name: document.getElementById("playerName").value
       });
     };
+    document.getElementById("btnAddBot").onclick = () => socket.emit("add_bot");
     document.getElementById("btnStart").onclick = () => socket.emit("start_game");
 
     // Drawers
@@ -296,7 +301,6 @@
     // Trade
     document.getElementById("btnSendTrade").onclick = () => {
       if (!roomState?.game) return;
-      const me = roomState.game.players.find((p) => p.id === socket.id);
       const myPlots = roomState.game.plots.filter((pl) => pl.ownerId === socket.id).map((pl) => pl.id);
       socket.emit("create_trade", {
         toPlayerId: document.getElementById("tradeTarget").value || null,
@@ -328,9 +332,11 @@
         document.getElementById("roomCodeText").textContent = state.code;
         document.getElementById("lobbyCount").textContent = `${state.lobbyPlayers.length}/10`;
         document.getElementById("lobbyPlayers").innerHTML = state.lobbyPlayers
-          .map((p) => `<div>• ${p.name} ${p.id === state.hostId ? "(Host)" : ""}</div>`)
+          .map((p) => `<div>• ${p.name} ${p.isBot ? "🤖" : ""} ${p.id === state.hostId ? "(Host)" : ""}</div>`)
           .join("");
-        document.getElementById("btnStart").disabled = state.hostId !== socket.id;
+        const isHost = state.hostId === socket.id;
+        document.getElementById("btnAddBot").disabled = !isHost || state.lobbyPlayers.length >= 10;
+        document.getElementById("btnStart").disabled = !isHost || state.lobbyPlayers.length < 3;
       } else {
         document.getElementById("lobby").style.display = "none";
         document.getElementById("gameView").style.display = "block";
@@ -354,7 +360,7 @@
       const sorted = [...g.players].sort((a, b) => b.money - a.money);
       document.getElementById("leaderboard").innerHTML = sorted
         .map((p) => `<div class="playerRow">
-          <span><span class="dot" style="background:${p.color}"></span>${p.name} ${p.micOn ? "🎙" : ""}</span>
+          <span><span class="dot" style="background:${p.color}"></span>${p.name} ${p.isBot ? "🤖" : ""} ${p.micOn ? "🎙" : ""}</span>
           <strong>$${p.money.toLocaleString()}</strong>
         </div>`)
         .join("");
