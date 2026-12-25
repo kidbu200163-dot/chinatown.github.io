@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chinatown Online (3–10 người)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131c33;
+      --panel-2: #1b2746;
+      --text: #eef4ff;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --border: rgba(255,255,255,0.12);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; width: 100vw; height: 100vh; overflow: hidden;
+      background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif;
+    }
+    button, input, select {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 10px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #38bdf8; }
+
+    /* Lobby */
+    #lobby {
+      position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+      background: radial-gradient(circle at top, #172554, var(--bg) 70%);
+    }
+    .card {
+      width: min(520px, 100%); background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px; display: grid; gap: 12px;
+    }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+
+    /* Game HUD (1 màn hình) */
+    #gameView { display: none; width: 100vw; height: 100vh; position: relative; }
+    .hud {
+      position: fixed; z-index: 20; background: rgba(19, 28, 51, 0.92);
+      backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
+    }
+    #hudTL { top: 12px; left: 12px; display: flex; gap: 10px; align-items: center; }
+    #hudTR { top: 12px; right: 12px; width: 250px; max-height: 45vh; overflow: auto; }
+    #hudBL { bottom: 12px; left: 12px; max-width: 52vw; display: grid; gap: 6px; }
+    #hudBR { bottom: 12px; right: 12px; display: flex; gap: 6px; align-items: center; }
+
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; max-height: 76px; overflow: auto; }
+    .chip { font-size: 12px; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); }
+
+    /* Bản đồ */
+    #mapWrap { width: 100%; height: 100%; overflow: hidden; cursor: grab; }
+    #mapWrap:active { cursor: grabbing; }
+    #mapStage { transform-origin: 0 0; position: relative; display: inline-block; padding: 90px; }
+    #board {
+      display: grid; gap: 8px; padding: 14px; border-radius: 14px;
+      background: #0f172a; border: 2px solid #334155;
+    }
+    .plot {
+      width: 68px; height: 68px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.18);
+      background: #1e293b; display: grid; place-items: center; text-align: center;
+      font-size: 11px; position: relative; user-select: none; cursor: pointer;
+    }
+    .plot.mine { box-shadow: 0 0 0 2px #fff, 0 0 12px rgba(56,189,248,0.65); }
+    .plot.dimmed { opacity: 0.2; }
+
+    /* Drawers */
+    .drawer {
+      position: fixed; top: 68px; right: 12px; width: 340px; max-height: calc(100vh - 136px);
+      z-index: 30; display: none; flex-direction: column; gap: 8px;
+    }
+    .drawer.open { display: flex; }
+    .chatList { flex: 1; overflow: auto; display: grid; gap: 6px; font-size: 12px; }
+    .mention { color: var(--accent); font-weight: 700; cursor: pointer; }
+
+    /* Modal Draft */
+    #draftModal {
+      position: fixed; inset: 0; z-index: 50; display: none; place-items: center;
+      background: rgba(2, 6, 23, 0.72);
+    }
+    #draftModal.open { display: grid; }
+    .playerRow { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: 12px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <div id="lobby">
+    <div class="card">
+      <h2 style="margin:0">Chinatown Online (3–10 người)</h2>
+      <div class="row">
+        <input id="playerName" placeholder="Tên của bạn" value="Người chơi" style="flex:1" />
+        <input id="roomCodeInput" placeholder="Mã phòng" style="width:110px;text-transform:uppercase" />
+        <button id="btnJoin">Vào phòng</button>
+        <button id="btnCreate" class="primary">Tạo phòng</button>
+      </div>
+
+      <div class="grid3">
+        <label>Chọn đất (s)<input id="tDraft" type="number" value="45" min="15" max="300" /></label>
+        <label>Giao dịch (s)<input id="tTrade" type="number" value="120" min="20" max="600" /></label>
+        <label>Xây dựng (s)<input id="tBuild" type="number" value="45" min="15" max="300" /></label>
+      </div>
+
+      <div id="lobbyRoomBox" style="display:none; border-top:1px solid var(--border); padding-top:10px;">
+        <div class="row" style="justify-content:space-between;">
+          <strong>Phòng: <span id="roomCodeText"></span></strong>
+          <span id="lobbyCount" style="color:var(--muted)">0/10</span>
+        </div>
+        <div id="lobbyPlayers" style="margin:8px 0; font-size:13px;"></div>
+        <button id="btnStart" class="primary" style="width:100%">Bắt đầu trận (tối thiểu 3 người)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gameView">
+    <div id="hudTL" class="hud">
+      <div>Năm <strong id="hudYear">1</strong>/6</div>
+      <div id="hudPhase" style="color:var(--accent);font-weight:700">DRAFT</div>
+      <div>⏱ <strong id="hudTimer">0</strong>s</div>
+      <div id="hudMoney" style="color:var(--ok);font-weight:700">$50,000</div>
+    </div>
+
+    <div id="hudTR" class="hud">
+      <div style="font-weight:700;margin-bottom:6px;">Bảng xếp hạng</div>
+      <div id="leaderboard"></div>
+    </div>
+
+    <div id="hudBL" class="hud">
+      <div class="row">
+        <button id="btnFilterMine">Lọc đất của tôi: Tắt</button>
+        <span style="font-size:12px;color:var(--muted)">Kho thẻ: <span id="handCount">0</span></span>
+      </div>
+      <div id="myChips" class="chips"></div>
+      <div id="myShops" class="chips"></div>
+    </div>
+
+    <div id="hudBR" class="hud">
+      <button id="btnZoomOut">-</button>
+      <button id="btnZoomReset">100%</button>
+      <button id="btnZoomIn">+</button>
+      <button id="btnMic">🎙 Mic: Tắt</button>
+      <button id="btnToggleTrade">Trade</button>
+      <button id="btnToggleChat">Chat</button>
+    </div>
+
+    <div id="tradeDrawer" class="hud drawer">
+      <strong>Trade Board</strong>
+      <select id="tradeTarget"><option value="">Chợ chung (mọi người)</option></select>
+      <div class="row">
+        <input id="offerMoney" type="number" placeholder="Đưa tiền $" min="0" step="5000" style="width:48%" />
+        <input id="wantMoney" type="number" placeholder="Nhận tiền $" min="0" step="5000" style="width:48%" />
+      </div>
+      <button id="btnSendTrade" class="primary">Gửi đề nghị (kèm lô đầu tiên của bạn)</button>
+      <div id="tradeList" style="overflow:auto;display:grid;gap:6px;"></div>
+    </div>
+
+    <div id="chatDrawer" class="hud drawer">
+      <strong>Chat tổng (@ để nhắc tên)</strong>
+      <div id="chatList" class="chatList"></div>
+      <div class="row">
+        <input id="chatInput" placeholder="Nhập tin nhắn, vd: @Minh đổi lô #12?" style="flex:1" />
+        <button id="btnSendChat" class="primary">Gửi</button>
+      </div>
+    </div>
+
+    <div id="mapWrap">
+      <div id="mapStage"><div id="board"></div></div>
+    </div>
+  </div>
+
+  <div id="draftModal">
+    <div class="card">
+      <h3 style="margin:0">Chọn đất Năm <span id="draftYear">1</span></h3>
+      <div id="draftHint" style="font-size:13px;color:var(--muted)"></div>
+      <div id="draftChoices" class="row"></div>
+      <button id="btnSubmitDraft" class="primary">Chốt chọn đất</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let roomState = null;
+    let filterMine = false;
+    let selectedPlotId = null;
+    let selectedShopUid = null;
+    let draftPicked = new Set();
+
+    // Zoom & Pan
+    let scale = 1, panX = 0, panY = 0, dragging = false, startX = 0, startY = 0;
+    const mapWrap = document.getElementById("mapWrap");
+    const mapStage = document.getElementById("mapStage");
+
+    function applyTransform() {
+      mapStage.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+    }
+    mapWrap.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      scale = Math.min(2.2, Math.max(0.45, scale + (e.deltaY < 0 ? 0.1 : -0.1)));
+      applyTransform();
+    }, { passive: false });
+    mapWrap.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".plot")) return;
+      dragging = true; startX = e.clientX - panX; startY = e.clientY - panY;
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      panX = e.clientX - startX; panY = e.clientY - startY; applyTransform();
+    });
+    window.addEventListener("mouseup", () => { dragging = false; });
+
+    document.getElementById("btnZoomIn").onclick = () => { scale = Math.min(2.2, scale + 0.15); applyTransform(); };
+    document.getElementById("btnZoomOut").onclick = () => { scale = Math.max(0.45, scale - 0.15); applyTransform(); };
+    document.getElementById("btnZoomReset").onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
+
+    // Mic toggle (Web Audio + Socket sync)
+    let micOn = false, audioCtx = null, micStream = null;
+    document.getElementById("btnMic").onclick = async () => {
+      try {
+        if (!micOn) {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          micOn = true;
+        } else {
+          micStream?.getTracks().forEach((t) => t.stop());
+          audioCtx?.close();
+          micOn = false;
+        }
+      } catch {
+        micOn = !micOn;
+      }
+      document.getElementById("btnMic").textContent = `🎙 Mic: ${micOn ? "Bật" : "Tắt"}`;
+      socket.emit("mic_state", { micOn });
+    };
+
+    // Lobby actions
+    const getTimers = () => ({
+      draft: Number(document.getElementById("tDraft").value),
+      trade: Number(document.getElementById("tTrade").value),
+      build: Number(document.getElementById("tBuild").value)
+    });
+    document.getElementById("btnCreate").onclick = () => {
+      socket.emit("create_room", { name: document.getElementById("playerName").value, timers: getTimers() });
+    };
+    document.getElementById("btnJoin").onclick = () => {
+      socket.emit("join_room", {
+        code: document.getElementById("roomCodeInput").value,
+        name: document.getElementById("playerName").value
+      });
+    };
+    document.getElementById("btnStart").onclick = () => socket.emit("start_game");
+
+    // Drawers
+    document.getElementById("btnToggleTrade").onclick = () => {
+      document.getElementById("chatDrawer").classList.remove("open");
+      document.getElementById("tradeDrawer").classList.toggle("open");
+    };
+    document.getElementById("btnToggleChat").onclick = () => {
+      document.getElementById("tradeDrawer").classList.remove("open");
+      document.getElementById("chatDrawer").classList.toggle("open");
+    };
+    document.getElementById("btnFilterMine").onclick = () => {
+      filterMine = !filterMine;
+      document.getElementById("btnFilterMine").textContent = `Lọc đất của tôi: ${filterMine ? "Bật" : "Tắt"}`;
+      renderGame();
+    };
+
+    // Chat
+    function sendChat() {
+      const input = document.getElementById("chatInput");
+      if (!input.value.trim()) return;
+      socket.emit("send_chat", { text: input.value });
+      input.value = "";
+    }
+    document.getElementById("btnSendChat").onclick = sendChat;
+    document.getElementById("chatInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendChat();
+    });
+
+    socket.on("chat_msg", (msg) => {
+      const list = document.getElementById("chatList");
+      const div = document.createElement("div");
+      const safe = msg.text.replace(/</g, "&lt;").replace(/@([A-Za-z0-9_\u00C0-\u024F]+)/g, '<span class="mention">@$1</span>');
+      div.innerHTML = `<strong>${msg.senderName}:</strong> ${safe}`;
+      list.appendChild(div);
+      list.scrollTop = list.scrollHeight;
+    });
+
+    // Trade
+    document.getElementById("btnSendTrade").onclick = () => {
+      if (!roomState?.game) return;
+      const me = roomState.game.players.find((p) => p.id === socket.id);
+      const myPlots = roomState.game.plots.filter((pl) => pl.ownerId === socket.id).map((pl) => pl.id);
+      socket.emit("create_trade", {
+        toPlayerId: document.getElementById("tradeTarget").value || null,
+        offerPlotIds: myPlots.slice(0, 1),
+        offerShopUids: selectedShopUid ? [selectedShopUid] : [],
+        offerMoney: Number(document.getElementById("offerMoney").value || 0),
+        wantPlotIds: selectedPlotId ? [selectedPlotId] : [],
+        wantMoney: Number(document.getElementById("wantMoney").value || 0)
+      });
+    };
+
+    // Draft submit
+    document.getElementById("btnSubmitDraft").onclick = () => {
+      socket.emit("submit_draft", { keptPlotIds: [...draftPicked] });
+      document.getElementById("draftModal").classList.remove("open");
+    };
+
+    socket.on("error_msg", (m) => alert(m));
+    socket.on("timer_tick", ({ timer, phase, year }) => {
+      document.getElementById("hudTimer").textContent = timer;
+      document.getElementById("hudPhase").textContent = phase;
+      document.getElementById("hudYear").textContent = year;
+    });
+
+    socket.on("room_state", (state) => {
+      roomState = state;
+      if (state.status === "LOBBY") {
+        document.getElementById("lobbyRoomBox").style.display = "block";
+        document.getElementById("roomCodeText").textContent = state.code;
+        document.getElementById("lobbyCount").textContent = `${state.lobbyPlayers.length}/10`;
+        document.getElementById("lobbyPlayers").innerHTML = state.lobbyPlayers
+          .map((p) => `<div>• ${p.name} ${p.id === state.hostId ? "(Host)" : ""}</div>`)
+          .join("");
+        document.getElementById("btnStart").disabled = state.hostId !== socket.id;
+      } else {
+        document.getElementById("lobby").style.display = "none";
+        document.getElementById("gameView").style.display = "block";
+        renderGame();
+      }
+    });
+
+    function renderGame() {
+      const g = roomState.game;
+      const shopMap = Object.fromEntries(roomState.shopCatalog.map((s) => [s.id, s]));
+      const playerMap = Object.fromEntries(g.players.map((p) => [p.id, p]));
+      const me = g.players.find((p) => p.id === socket.id);
+
+      document.getElementById("hudYear").textContent = g.year;
+      document.getElementById("hudPhase").textContent = g.phase;
+      document.getElementById("hudTimer").textContent = g.timer;
+      document.getElementById("hudMoney").textContent = `$${(me?.money || 0).toLocaleString()}`;
+      document.getElementById("handCount").textContent = me?.handShops.length || 0;
+
+      // Leaderboard
+      const sorted = [...g.players].sort((a, b) => b.money - a.money);
+      document.getElementById("leaderboard").innerHTML = sorted
+        .map((p) => `<div class="playerRow">
+          <span><span class="dot" style="background:${p.color}"></span>${p.name} ${p.micOn ? "🎙" : ""}</span>
+          <strong>$${p.money.toLocaleString()}</strong>
+        </div>`)
+        .join("");
+
+      // Trade target select
+      const sel = document.getElementById("tradeTarget");
+      const curVal = sel.value;
+      sel.innerHTML = `<option value="">Chợ chung (mọi người)</option>` + g.players
+        .filter((p) => p.id !== socket.id)
+        .map((p) => `<option value="${p.id}">${p.name}</option>`).join("");
+      sel.value = curVal;
+
+      // Chips
+      const myPlots = g.plots.filter((pl) => pl.ownerId === socket.id);
+      document.getElementById("myChips").innerHTML = myPlots.map((pl) => `<span class="chip">${pl.code}</span>`).join("");
+      document.getElementById("myShops").innerHTML = (me?.handShops || []).map((card) => {
+        const meta = shopMap[card.typeId];
+        const active = selectedShopUid === card.uid ? "style='border-color:#38bdf8'" : "";
+        return `<button class="chip" ${active} onclick="selectShop('${card.uid}')">${meta?.icon || ""} ${meta?.name || card.typeId}</button>`;
+      }).join("");
+
+      // Board
+      const board = document.getElementById("board");
+      board.style.gridTemplateColumns = `repeat(${g.cols}, 68px)`;
+      board.innerHTML = g.plots.map((pl) => {
+        const owner = pl.ownerId ? playerMap[pl.ownerId] : null;
+        const shop = pl.shopTypeId ? shopMap[pl.shopTypeId] : null;
+        const isMine = pl.ownerId === socket.id;
+        const dim = filterMine && !isMine ? "dimmed" : "";
+        const bg = owner ? `${owner.color}33` : "#1e293b";
+        const border = owner ? owner.color : "rgba(255,255,255,0.18)";
+        return `<div class="plot ${isMine ? "mine" : ""} ${dim}" style="background:${bg};border-color:${border}" onclick="onPlotClick(${pl.id})">
+          <div>${pl.code}</div>
+          <div style="font-size:16px">${shop ? shop.icon : ""}</div>
+        </div>`;
+      }).join("");
+
+      // Trades list
+      document.getElementById("tradeList").innerHTML = g.trades.map((tr) => {
+        const from = playerMap[tr.fromId]?.name || "?";
+        const canAccept = tr.fromId !== socket.id && (!tr.toId || tr.toId === socket.id);
+        return `<div class="card" style="padding:8px;font-size:12px;">
+          <div><strong>${from}</strong> đưa ${tr.offerPlotIds.length} lô + $${tr.offerMoney} ↔ $${tr.wantMoney}</div>
+          ${canAccept ? `<div class="row">
+            <button class="primary" onclick="socket.emit('accept_trade',{tradeId:'${tr.id}'})">Chấp nhận</button>
+            <button onclick="socket.emit('reject_trade',{tradeId:'${tr.id}'})">Từ chối</button>
+          </div>` : ""}
+        </div>`;
+      }).join("");
+
+      // Draft modal
+      const modal = document.getElementById("draftModal");
+      if (g.phase === "DRAFT" && me && !me.draftSubmitted && me.draftPool.length > 0) {
+        modal.classList.add("open");
+        document.getElementById("draftYear").textContent = g.year;
+        document.getElementById("draftHint").textContent = `Rút ${me.draftPool.length} lô, chọn giữ ${me.draftKeepCount} lô.`;
+        if (draftPicked.size === 0) {
+          me.draftPool.slice(0, me.draftKeepCount).forEach((id) => draftPicked.add(id));
+        }
+        document.getElementById("draftChoices").innerHTML = me.draftPool.map((id) => {
+          const picked = draftPicked.has(id);
+          return `<button class="${picked ? "primary" : ""}" onclick="toggleDraft(${id},${me.draftKeepCount})">#${id}</button>`;
+        }).join("");
+      } else {
+        modal.classList.remove("open");
+        draftPicked.clear();
+      }
+    }
+
+    window.selectShop = (uid) => {
+      selectedShopUid = selectedShopUid === uid ? null : uid;
+      renderGame();
+    };
+    window.toggleDraft = (id, maxKeep) => {
+      if (draftPicked.has(id)) draftPicked.delete(id);
+      else if (draftPicked.size < maxKeep) draftPicked.add(id);
+      renderGame();
+    };
+    window.onPlotClick = (plotId) => {
+      selectedPlotId = plotId;
+      const g = roomState?.game;
+      if (!g) return;
+      const pl = g.plots.find((p) => p.id === plotId);
+      if (g.phase === "BUILD" && pl?.ownerId === socket.id && !pl.shopTypeId && selectedShopUid) {
+        socket.emit("build_shop", { plotId, shopUid: selectedShopUid });
+        selectedShopUid = null;
+      }
+      renderGame();
+    };
+  </script>
+</body>
+</html>
