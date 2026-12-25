@@ -1,0 +1,16 @@
+{
+  "name": "chinatown-online",
+  "version": "1.0.0",
+  "description": "Chinatown multiplayer board game (3-10 players) with Node.js and Socket.io",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.1",
+    "socket.io": "^4.8.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
